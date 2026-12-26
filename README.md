@@ -1,12 +1,61 @@
 # OBD-II Telemetry Decoder
 
-[![Tests](https://github.com/Ykpern/obd-telemetry-decoder/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/obd-telemetry-decoder/actions/workflows/tests.yml)
-
 A useful telemetry decoder should distinguish a valid measurement from unsupported or malformed responses. This project works with a small offline OBD-style sample vocabulary.
 
-## How it works
+[![Tests](https://github.com/Ykpern/obd-telemetry-decoder/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/obd-telemetry-decoder/actions/workflows/tests.yml)
+
+## Quick start
+
+**Runtime:** Python 3.12; no external Python packages required.
+
+```sh
+git clone https://github.com/Ykpern/obd-telemetry-decoder.git
+cd obd-telemetry-decoder
+python report_cli.py --input examples/scenario.json --output report.json
+```
+
+The report prints to stdout; `--output` also saves JSON.
+
+## Two speed readings and one RPM response
+
+The fixture decodes speed readings of 80 and 100 and one RPM sample; `00` is rejected as unsupported. The arithmetic speed mean is 90, while the interval-weighted sample mean is 80.
+
+`frames` includes numeric `time` and a hexadecimal response string; unsupported frames are recorded as invalid.
+
+Input from [`examples/scenario.json`](examples/scenario.json):
+
+```json
+{
+  "frames": [
+    {
+      "time": 0,
+      "hex": "41 0D 50"
+    },
+    {
+      "time": 1,
+      "hex": "41 0D 64"
+    },
+    {
+      "time": 2,
+      "hex": "41 0C 1A F8"
+    },
+    {
+      "time": 3,
+      "hex": "00"
+    }
+  ]
+}
+```
+
+- Rejected core frames: `[{"time": 3, "reason": "Unsupported response"}]` (`invalid`)
+- Decoded signal metrics: `{"kmh": {"latest": 100, "min": 80, "max": 100, "mean": 90.0}, "rpm": {"latest": 1726.0, "min": 1726.0, "max": 1726.0, "mean": 1726.0}}` (`metrics`)
+- Per-channel ranges and time-weighted means: Object with `kmh`, `rpm` (`engineering_analysis.channels`)
+
+## Each channel has its own clock
 
 The decoder recognizes selected response PIDs for speed, RPM and coolant temperature. The reporting workflow creates timestamped records and metrics. The resampler groups successfully decoded values by signal, tracks gaps and computes a time-weighted mean using adjacent sample intervals.
+
+RPM timestamps must not manufacture new speed measurements. The channel analysis groups decoded observations before weighting intervals, preserving a distinction between latest reading and duration-weighted value.
 
 ### PID decoding and channel statistics
 
@@ -34,134 +83,19 @@ flowchart TD
     L --> M
 ```
 
-## Getting started
+### Source paths
 
-**Requirements:** Python 3.12 (CI version). The repository has no third-party package installation step.
+- [`obd_codec.py`](obd_codec.py) — Decode known response PIDs. Code: `decode`.
+- [`obd_session.py`](obd_session.py) — Telemetry channel report (scenario orchestration). Code: `base_run`, `run`.
+- [`signal_resampler.py`](signal_resampler.py) — Aggregate signal series. Code: `analyze`.
 
-```sh
-git clone https://github.com/Ykpern/obd-telemetry-decoder.git
-cd obd-telemetry-decoder
-```
-
-Run the complete example without starting a server:
-
-```sh
-python report_cli.py --input examples/scenario.json --output report.json
-```
-
-For the interactive workbench, start the local service:
-
-```sh
-python server.py --port 8000
-```
-
-Visit <http://127.0.0.1:8000>. The page loads a sample scenario, lets you edit its JSON, sends it to the local workflow and displays the returned report. Use the export feature to save a JSON result.
-
-## Input and sample results
-
-`frames` includes numeric `time` and a hexadecimal response string; unsupported frames are recorded as invalid.
-
-| Field | Shape in the fixture |
-| --- | --- |
-| `frames` | array (4 items; object) |
-
-The shipped input in `examples/scenario.json` is reproduced below.
-
-```json
-{
-  "frames": [
-    {
-      "time": 0,
-      "hex": "41 0D 50"
-    },
-    {
-      "time": 1,
-      "hex": "41 0D 64"
-    },
-    {
-      "time": 2,
-      "hex": "41 0C 1A F8"
-    },
-    {
-      "time": 3,
-      "hex": "00"
-    }
-  ]
-}
-```
-
-### What to look for in the report
-
-The values below come from an actual local run of the shipped fixture. Arrays and long objects are summarized where necessary; the full command output contains every field. Timings, random IDs or platform-dependent measurements can vary.
-
-| Result field | Meaning | Sample result |
-| --- | --- | --- |
-| `invalid` | Rejected core frames | `[{"time": 3, "reason": "Unsupported response"}]` |
-| `metrics` | Decoded signal metrics | `{"kmh": {"latest": 100, "min": 80, "max": 100, "mean": 90.0}, "rpm": {"latest": 1726.0, "min": 1726.0, "max": 1726.0, "mean": 1726.0}}` |
-| `engineering_analysis.channels` | Per-channel ranges and time-weighted means | Object with `kmh`, `rpm` |
-
-The `engineering_analysis` section comes from `signal_resampler.py`. It uses the assumptions described in the implementation notes above.
-
-### Experiment
+## Try another case
 
 Provide a second valid speed observation with a different time interval and inspect the time-weighted result.
 
-## Repository map
+## Check the implementation
 
-| File or directory | Responsibility |
-| --- | --- |
-| [`obd_codec.py`](obd_codec.py) | Decode known response PIDs. |
-| [`obd_session.py`](obd_session.py) | Parse the current scenario and assemble the primary and independent reports. |
-| [`signal_resampler.py`](signal_resampler.py) | Aggregate signal series. |
-| [`examples/scenario.json`](examples/scenario.json) | Reproducible input used by the report and tests. |
-| `report_cli.py` | Offline JSON entry point, validation and optional atomic report output. |
-| `server.py` | Loopback HTTP API and static workbench assets. |
-| `client.py` | Local HTTP client with JSON responses and structured errors. |
-| `batch_runner.py` / `examples/batch.json` | Bounded concurrent execution and its runnable input. |
-| `dashboard/` | HTML, CSS and JavaScript for the scenario editor and report view. |
-| `test_*` | Standalone core tests plus scenario, analysis and integration verification. |
-| `.github/workflows/tests.yml` | CI commands for the repository. |
-
-## Local API and batch execution
-
-The service listens on loopback; it is for development rather than public deployment. While the server is running, the Python client can execute the same scenario through HTTP:
-
-```sh
-python client.py --port 8000 --input examples/scenario.json --output report.json
-```
-
-| Method | Endpoint | Behavior |
-| --- | --- | --- |
-| `GET` | `/api/info` | Project title and request-size metadata. |
-| `GET` | `/api/scenario` | Complete sample scenario. |
-| `POST` | `/api/run` | Accept one JSON scenario and return its report. |
-| `POST` | `/api/batch` | Accept `{ "items": [...], "workers": 2 }` and return ordered per-scenario results. |
-
-Example of an equivalent request in PowerShell (with the server running):
-
-```powershell
-curl.exe -s -H "Content-Type: application/json" --data-binary "@examples/scenario.json" http://127.0.0.1:8000/api/run
-```
-
-Run several scenarios locally without HTTP:
-
-```sh
-python batch_runner.py examples/batch.json --workers 2
-```
-
-Each batch entry includes a unique ID and a scenario object. The batch runner accepts up to sixteen scenarios and four workers, preserves input order, isolates invalid entries and includes a SHA-256 fingerprint of each successful input. No report is written unless an output path is explicitly requested.
-
-## Tests
-
-The scenario and `signal_resampler.py` tests check sample-specific behavior, the merged report and preservation of the input. Server and client tests make real loopback HTTP requests; the batch tests cover bounded execution, order and failure isolation.
-
-A regression check from [`test_signal_resampler.py`](test_signal_resampler.py) pins the following sample expectations (excerpt):
-
-```python
-self.assertGreaterEqual(len(report['channels']), 1)
-```
-
-Run the same standalone test scripts configured in GitHub Actions:
+Commands in [GitHub Actions](.github/workflows/tests.yml):
 
 ```sh
 python test_obd_codec.py
@@ -172,6 +106,44 @@ python test_client.py
 python test_batch_runner.py
 ```
 
-## Scope and trade-offs
+[`test_signal_resampler.py`](test_signal_resampler.py) checks the sample invariants, including:
+
+```python
+self.assertGreaterEqual(len(report['channels']), 1)
+```
+
+## Known limitations
 
 Only a few demonstration responses are supported; this does not perform live vehicle diagnostics or transmit diagnostic requests.
+
+<details>
+<summary>HTTP and batch tools — optional local interfaces</summary>
+
+[`server.py`](server.py) and [`dashboard/`](dashboard/) provide the local editor:
+
+```sh
+python server.py --port 8000
+```
+
+Open <http://127.0.0.1:8000>; edit, run and export JSON.
+
+In another terminal, run the [client](client.py) or [batch runner](batch_runner.py):
+
+```sh
+python client.py --port 8000 --input examples/scenario.json --output report.json
+python batch_runner.py examples/batch.json --workers 2
+```
+
+- Read: `GET /api/info`, `GET /api/scenario`
+- Execute: `POST /api/run`, `POST /api/batch` (body: `{"items": [...], "workers": 2}`)
+- Batch: ID + scenario per entry; 16 items, 4 workers maximum. Ordered results, isolated failures, successful-input SHA-256 fingerprints.
+
+Raw HTTP request in PowerShell:
+
+```powershell
+curl.exe -s -H "Content-Type: application/json" --data-binary "@examples/scenario.json" http://127.0.0.1:8000/api/run
+```
+
+These interfaces bind to loopback for local experimentation.
+
+</details>
