@@ -8,20 +8,31 @@ A useful telemetry decoder should distinguish a valid measurement from unsupport
 
 The decoder recognizes selected response PIDs for speed, RPM and coolant temperature. The reporting workflow creates timestamped records and metrics. The resampler groups successfully decoded values by signal, tracks gaps and computes a time-weighted mean using adjacent sample intervals.
 
+### PID decoding and channel statistics
+
+The resampler processes known response PIDs into timestamped channels, then derives range and interval-weighted statistics.
+
 ```mermaid
 flowchart TD
-    A["Timestamped OBD sample frames"]
-    B["Decode known response PIDs"]
-    C["Aggregate signal series"]
-    D["Telemetry channel report"]
-    A --> B
-    A --> C
-    B --> D
-    C --> D
-    D --> E["CLI or local HTTP response"]
+    A["Recorded OBD response frames"] --> B["Sort frames by time"]
+    B --> C{"Supported response and size?"}
+    C -->|No| X["Increment invalid-frame count"]
+    C -->|Yes| D{"Decoded PID"}
+    D -->|Speed| E["Append speed value to channel"]
+    D -->|RPM| F["Append engine-speed value to channel"]
+    D -->|Coolant| G["Append temperature value to channel"]
+    E --> H{"More frames?"}
+    F --> H
+    G --> H
+    X --> H
+    H -->|Yes| C
+    H -->|No| I["Build adjacent time intervals per channel"]
+    I --> J{"Positive observation duration?"}
+    J -->|Yes| K["Calculate time-weighted mean"]
+    J -->|No| L["Use latest value"]
+    K --> M["Per-channel min, max and mean"]
+    L --> M
 ```
-
-The two branches use the same input. `signal_resampler.py` contributes its own findings to the report assembled by `obd_session.py`, so the results can be inspected side by side.
 
 ## Getting started
 
